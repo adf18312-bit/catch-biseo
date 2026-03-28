@@ -3,6 +3,28 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/session";
 
+function reservationJson(r: {
+  id: string;
+  department: string;
+  attendeeCount: number;
+  purpose: string;
+  createdAt: Date;
+  slot: { id: string; startAt: Date; endAt: Date };
+}) {
+  return {
+    id: r.id,
+    department: r.department,
+    attendeeCount: r.attendeeCount,
+    purpose: r.purpose,
+    createdAt: r.createdAt.toISOString(),
+    slot: {
+      id: r.slot.id,
+      startAt: r.slot.startAt.toISOString(),
+      endAt: r.slot.endAt.toISOString(),
+    },
+  };
+}
+
 export async function GET() {
   const session = await getSession();
   if (!session) {
@@ -18,16 +40,7 @@ export async function GET() {
       },
     });
     return NextResponse.json({
-      reservations: list.map((r) => ({
-        id: r.id,
-        note: r.note,
-        createdAt: r.createdAt.toISOString(),
-        slot: {
-          id: r.slot.id,
-          startAt: r.slot.startAt.toISOString(),
-          endAt: r.slot.endAt.toISOString(),
-        },
-      })),
+      reservations: list.map((r) => reservationJson(r)),
     });
   }
 
@@ -41,14 +54,7 @@ export async function GET() {
     });
     return NextResponse.json({
       reservations: list.map((r) => ({
-        id: r.id,
-        note: r.note,
-        createdAt: r.createdAt.toISOString(),
-        slot: {
-          id: r.slot.id,
-          startAt: r.slot.startAt.toISOString(),
-          endAt: r.slot.endAt.toISOString(),
-        },
+        ...reservationJson(r),
         user: r.user,
       })),
     });
@@ -59,7 +65,9 @@ export async function GET() {
 
 const createSchema = z.object({
   slotId: z.string().min(1),
-  note: z.string().max(500).optional(),
+  department: z.string().trim().min(1, "부서를 입력해 주세요.").max(100),
+  attendeeCount: z.coerce.number().int().min(1, "인원은 1명 이상이어야 합니다.").max(999),
+  purpose: z.string().trim().min(1, "목적을 입력해 주세요.").max(500),
 });
 
 export async function POST(request: Request) {
@@ -77,7 +85,16 @@ export async function POST(request: Request) {
 
   const parsed = createSchema.safeParse(json);
   if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
+    const fe = parsed.error.flatten();
+    const first =
+      fe.fieldErrors.department?.[0] ||
+      fe.fieldErrors.attendeeCount?.[0] ||
+      fe.fieldErrors.purpose?.[0] ||
+      fe.formErrors[0];
+    return NextResponse.json(
+      { error: first || "입력값을 확인해 주세요.", fields: fe.fieldErrors },
+      { status: 400 },
+    );
   }
 
   const now = new Date();
@@ -108,7 +125,9 @@ export async function POST(request: Request) {
         data: {
           slotId: slot.id,
           userId: session.userId,
-          note: parsed.data.note?.trim() || null,
+          department: parsed.data.department,
+          attendeeCount: parsed.data.attendeeCount,
+          purpose: parsed.data.purpose,
         },
         include: { slot: true },
       });

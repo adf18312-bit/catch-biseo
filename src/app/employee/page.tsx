@@ -20,12 +20,24 @@ type SlotRow = {
   remaining: number;
 };
 
+type BookingForm = {
+  department: string;
+  attendeeCount: string;
+  purpose: string;
+};
+
 type ReservationRow = {
   id: string;
-  note: string | null;
+  department: string;
+  attendeeCount: number;
+  purpose: string;
   createdAt: string;
   slot: { id: string; startAt: string; endAt: string };
 };
+
+function emptyBookingForm(): BookingForm {
+  return { department: "", attendeeCount: "", purpose: "" };
+}
 
 function formatRange(startIso: string, endIso: string) {
   const s = new Date(startIso);
@@ -49,10 +61,63 @@ const BOOKING_HOURS = Array.from(
   (_, i) => EMPLOYEE_BOOKING_FIRST_HOUR + i,
 );
 
+function BookingFields({
+  value,
+  onChange,
+  compact,
+}: {
+  value: BookingForm;
+  onChange: (next: BookingForm) => void;
+  compact?: boolean;
+}) {
+  const baseInput = compact
+    ? "mt-0.5 w-full rounded border border-slate-200 px-2 py-1 text-xs text-slate-900"
+    : "mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-sm text-slate-900";
+  const labelCls = "block text-xs font-medium text-slate-600";
+
+  return (
+    <div className={compact ? "mt-2 grid gap-2" : "mt-3 grid gap-2 sm:grid-cols-3"}>
+      <label className={labelCls}>
+        부서
+        <input
+          value={value.department}
+          onChange={(e) => onChange({ ...value, department: e.target.value })}
+          className={baseInput}
+          placeholder="예: 기획본부"
+          maxLength={100}
+          autoComplete="organization"
+        />
+      </label>
+      <label className={labelCls}>
+        인원
+        <input
+          type="number"
+          min={1}
+          max={999}
+          value={value.attendeeCount}
+          onChange={(e) => onChange({ ...value, attendeeCount: e.target.value })}
+          className={baseInput}
+          placeholder="명"
+        />
+      </label>
+      <label className={labelCls}>
+        목적
+        <input
+          value={value.purpose}
+          onChange={(e) => onChange({ ...value, purpose: e.target.value })}
+          className={baseInput}
+          placeholder="미팅 목적"
+          maxLength={500}
+        />
+      </label>
+    </div>
+  );
+}
+
 export default function EmployeeHomePage() {
   const [slots, setSlots] = useState<SlotRow[]>([]);
   const [reservations, setReservations] = useState<ReservationRow[]>([]);
-  const [noteBySlot, setNoteBySlot] = useState<Record<string, string>>({});
+  const [formBySlot, setFormBySlot] = useState<Record<string, BookingForm>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [bookingId, setBookingId] = useState<string | null>(null);
@@ -123,6 +188,14 @@ export default function EmployeeHomePage() {
 
   const mySlotIds = new Set(reservations.map((r) => r.slot.id));
 
+  function getForm(slotId: string): BookingForm {
+    return formBySlot[slotId] ?? emptyBookingForm();
+  }
+
+  function setForm(slotId: string, next: BookingForm) {
+    setFormBySlot((prev) => ({ ...prev, [slotId]: next }));
+  }
+
   function selectDay(date: Date) {
     const normalized = new Date(date.getFullYear(), date.getMonth(), date.getDate());
     setSelectedDate(normalized);
@@ -148,20 +221,40 @@ export default function EmployeeHomePage() {
   }
 
   async function book(slotId: string) {
+    const f = getForm(slotId);
+    if (!f.department.trim()) {
+      setError("부서를 입력해 주세요.");
+      return;
+    }
+    const n = parseInt(f.attendeeCount, 10);
+    if (!Number.isFinite(n) || n < 1) {
+      setError("인원은 1명 이상 숫자로 입력해 주세요.");
+      return;
+    }
+    if (!f.purpose.trim()) {
+      setError("목적을 입력해 주세요.");
+      return;
+    }
+
     setBookingId(slotId);
     setError(null);
     try {
       const res = await fetch("/api/reservations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slotId, note: noteBySlot[slotId] || undefined }),
+        body: JSON.stringify({
+          slotId,
+          department: f.department.trim(),
+          attendeeCount: n,
+          purpose: f.purpose.trim(),
+        }),
       });
       const data = (await res.json()) as { error?: string };
       if (!res.ok) {
         setError(data.error || "예약에 실패했습니다.");
         return;
       }
-      setNoteBySlot((prev) => ({ ...prev, [slotId]: "" }));
+      setForm(slotId, emptyBookingForm());
       await load();
     } catch {
       setError("네트워크 오류가 발생했습니다.");
@@ -220,16 +313,10 @@ export default function EmployeeHomePage() {
           )}
         </div>
         {!mine && !full ? (
-          <label className="mt-3 block text-xs font-medium text-slate-600">
-            메모 (선택)
-            <input
-              value={noteBySlot[slot.id] ?? ""}
-              onChange={(e) => setNoteBySlot((prev) => ({ ...prev, [slot.id]: e.target.value }))}
-              className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-sm text-slate-900"
-              placeholder="미팅 목적 등"
-              maxLength={500}
-            />
-          </label>
+          <BookingFields
+            value={getForm(slot.id)}
+            onChange={(next) => setForm(slot.id, next)}
+          />
         ) : null}
       </li>
     );
@@ -254,9 +341,8 @@ export default function EmployeeHomePage() {
             <div>
               <h2 className="text-lg font-semibold text-slate-900">예약 가능 일정</h2>
               <p className="mt-1 text-sm text-slate-600">
-                날짜를 고른 뒤 <span className="font-medium">9시~18시</span> 사이{" "}
-                <span className="font-medium">1시간 단위</span>로 열린 시간만 예약할 수 있습니다. 비서님이 같은
-                구간(예: 10:00–11:00)으로 일정을 열어 두어야 합니다.
+                예약 시 <span className="font-medium">부서·인원·목적</span>을 입력한 뒤 예약하기를 누르세요.{" "}
+                <span className="font-medium">9시~18시</span> 1시간 단위로 열린 시간만 표시됩니다.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -360,18 +446,11 @@ export default function EmployeeHomePage() {
                           )}
                         </div>
                         {!mine && !full ? (
-                          <label className="mt-2 block text-xs font-medium text-slate-600">
-                            메모
-                            <input
-                              value={noteBySlot[slot.id] ?? ""}
-                              onChange={(e) =>
-                                setNoteBySlot((prev) => ({ ...prev, [slot.id]: e.target.value }))
-                              }
-                              className="mt-1 w-full rounded border border-slate-200 px-2 py-1 text-xs"
-                              placeholder="선택"
-                              maxLength={500}
-                            />
-                          </label>
+                          <BookingFields
+                            value={getForm(slot.id)}
+                            onChange={(next) => setForm(slot.id, next)}
+                            compact
+                          />
                         ) : null}
                       </div>
                     );
@@ -408,7 +487,9 @@ export default function EmployeeHomePage() {
               >
                 <div>
                   <p className="font-medium text-slate-800">{formatRange(r.slot.startAt, r.slot.endAt)}</p>
-                  {r.note ? <p className="mt-0.5 text-xs text-slate-500">{r.note}</p> : null}
+                  <p className="mt-1 text-xs text-slate-600">
+                    부서 {r.department} · 인원 {r.attendeeCount}명 · 목적 {r.purpose}
+                  </p>
                 </div>
                 <button
                   type="button"

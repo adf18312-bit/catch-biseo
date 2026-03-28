@@ -4,7 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 
 type Row = {
   id: string;
-  note: string | null;
+  department: string;
+  attendeeCount: number;
+  purpose: string;
   createdAt: string;
   slot: { id: string; startAt: string; endAt: string };
   user: { id: string; email: string; name: string };
@@ -86,7 +88,9 @@ export default function SecretaryReservationsPage() {
                   <p className="mt-1 text-slate-700">
                     {r.user.name} <span className="text-slate-500">({r.user.email})</span>
                   </p>
-                  {r.note ? <p className="mt-1 text-xs text-slate-500">메모: {r.note}</p> : null}
+                  <p className="mt-1 text-xs text-slate-500">
+                    부서 {r.department} · 인원 {r.attendeeCount}명 · 목적 {r.purpose}
+                  </p>
                 </div>
                 <button
                   type="button"

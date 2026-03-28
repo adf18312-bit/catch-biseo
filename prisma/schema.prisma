@@ -34,13 +34,15 @@ model Slot {
 }
 
 model Reservation {
-  id        String   @id @default(cuid())
-  slotId    String
-  slot      Slot     @relation(fields: [slotId], references: [id], onDelete: Cascade)
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  note      String?
-  createdAt DateTime @default(now())
+  id            String   @id @default(cuid())
+  slotId        String
+  slot          Slot     @relation(fields: [slotId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department    String @default("")
+  attendeeCount Int    @default(1)
+  purpose       String @default("")
+  createdAt     DateTime @default(now())
 
   @@index([slotId])
   @@index([userId])
