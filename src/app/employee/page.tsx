@@ -61,14 +61,32 @@ const BOOKING_HOURS = Array.from(
   (_, i) => EMPLOYEE_BOOKING_FIRST_HOUR + i,
 );
 
+/** 누락·오류 항목 라벨만 순서대로 모은다. */
+function missingBookingLabels(f: BookingForm): string[] {
+  const labels: string[] = [];
+  if (!f.department.trim()) labels.push("부서");
+  const n = parseInt(f.attendeeCount, 10);
+  if (!Number.isFinite(n) || n < 1) labels.push("인원");
+  if (!f.purpose.trim()) labels.push("목적");
+  return labels;
+}
+
+function bookingValidationHint(f: BookingForm): string | null {
+  const missing = missingBookingLabels(f);
+  if (missing.length === 0) return null;
+  return `누락된 항목을 입력해 주세요: ${missing.join(", ")}.`;
+}
+
 function BookingFields({
   value,
   onChange,
   compact,
+  hint,
 }: {
   value: BookingForm;
   onChange: (next: BookingForm) => void;
   compact?: boolean;
+  hint?: string | null;
 }) {
   const baseInput = compact
     ? "mt-0.5 w-full rounded border border-slate-200 px-2 py-1 text-xs text-slate-900"
@@ -76,40 +94,47 @@ function BookingFields({
   const labelCls = "block text-xs font-medium text-slate-600";
 
   return (
-    <div className={compact ? "mt-2 grid gap-2" : "mt-3 grid gap-2 sm:grid-cols-3"}>
-      <label className={labelCls}>
-        부서
-        <input
-          value={value.department}
-          onChange={(e) => onChange({ ...value, department: e.target.value })}
-          className={baseInput}
-          placeholder="예: 기획본부"
-          maxLength={100}
-          autoComplete="organization"
-        />
-      </label>
-      <label className={labelCls}>
-        인원
-        <input
-          type="number"
-          min={1}
-          max={999}
-          value={value.attendeeCount}
-          onChange={(e) => onChange({ ...value, attendeeCount: e.target.value })}
-          className={baseInput}
-          placeholder="명"
-        />
-      </label>
-      <label className={labelCls}>
-        목적
-        <input
-          value={value.purpose}
-          onChange={(e) => onChange({ ...value, purpose: e.target.value })}
-          className={baseInput}
-          placeholder="미팅 목적"
-          maxLength={500}
-        />
-      </label>
+    <div className={compact ? "mt-2" : "mt-3"}>
+      <div className={compact ? "grid gap-2" : "grid gap-2 sm:grid-cols-3"}>
+        <label className={labelCls}>
+          부서
+          <input
+            value={value.department}
+            onChange={(e) => onChange({ ...value, department: e.target.value })}
+            className={baseInput}
+            placeholder="예: 기획본부"
+            maxLength={100}
+            autoComplete="organization"
+          />
+        </label>
+        <label className={labelCls}>
+          인원
+          <input
+            type="number"
+            min={1}
+            max={999}
+            value={value.attendeeCount}
+            onChange={(e) => onChange({ ...value, attendeeCount: e.target.value })}
+            className={baseInput}
+            placeholder="명"
+          />
+        </label>
+        <label className={labelCls}>
+          목적
+          <input
+            value={value.purpose}
+            onChange={(e) => onChange({ ...value, purpose: e.target.value })}
+            className={baseInput}
+            placeholder="미팅 목적"
+            maxLength={500}
+          />
+        </label>
+      </div>
+      {hint ? (
+        <p className="mt-2 text-xs font-medium leading-snug text-red-600" role="alert">
+          {hint}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -118,6 +143,7 @@ export default function EmployeeHomePage() {
   const [slots, setSlots] = useState<SlotRow[]>([]);
   const [reservations, setReservations] = useState<ReservationRow[]>([]);
   const [formBySlot, setFormBySlot] = useState<Record<string, BookingForm>>({});
+  const [bookingFieldHintBySlot, setBookingFieldHintBySlot] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [bookingId, setBookingId] = useState<string | null>(null);
@@ -194,6 +220,11 @@ export default function EmployeeHomePage() {
 
   function setForm(slotId: string, next: BookingForm) {
     setFormBySlot((prev) => ({ ...prev, [slotId]: next }));
+    setBookingFieldHintBySlot((prev) => {
+      if (!(slotId in prev)) return prev;
+      const { [slotId]: _removed, ...rest } = prev;
+      return rest;
+    });
   }
 
   function selectDay(date: Date) {
@@ -222,22 +253,20 @@ export default function EmployeeHomePage() {
 
   async function book(slotId: string) {
     const f = getForm(slotId);
-    if (!f.department.trim()) {
-      setError("부서를 입력해 주세요.");
-      return;
-    }
-    const n = parseInt(f.attendeeCount, 10);
-    if (!Number.isFinite(n) || n < 1) {
-      setError("인원은 1명 이상 숫자로 입력해 주세요.");
-      return;
-    }
-    if (!f.purpose.trim()) {
-      setError("목적을 입력해 주세요.");
+    const hint = bookingValidationHint(f);
+    if (hint) {
+      setBookingFieldHintBySlot((prev) => ({ ...prev, [slotId]: hint }));
       return;
     }
 
     setBookingId(slotId);
     setError(null);
+    setBookingFieldHintBySlot((prev) => {
+      if (!(slotId in prev)) return prev;
+      const { [slotId]: _removed, ...rest } = prev;
+      return rest;
+    });
+    const attendeeCount = parseInt(f.attendeeCount, 10);
     try {
       const res = await fetch("/api/reservations", {
         method: "POST",
@@ -245,11 +274,17 @@ export default function EmployeeHomePage() {
         body: JSON.stringify({
           slotId,
           department: f.department.trim(),
-          attendeeCount: n,
+          attendeeCount,
           purpose: f.purpose.trim(),
         }),
       });
-      const data = (await res.json()) as { error?: string };
+      let data: { error?: string };
+      try {
+        data = (await res.json()) as { error?: string };
+      } catch {
+        setError("서버 응답을 처리하지 못했습니다.");
+        return;
+      }
       if (!res.ok) {
         setError(data.error || "예약에 실패했습니다.");
         return;
@@ -316,6 +351,7 @@ export default function EmployeeHomePage() {
           <BookingFields
             value={getForm(slot.id)}
             onChange={(next) => setForm(slot.id, next)}
+            hint={bookingFieldHintBySlot[slot.id] ?? null}
           />
         ) : null}
       </li>
@@ -450,6 +486,7 @@ export default function EmployeeHomePage() {
                             value={getForm(slot.id)}
                             onChange={(next) => setForm(slot.id, next)}
                             compact
+                            hint={bookingFieldHintBySlot[slot.id] ?? null}
                           />
                         ) : null}
                       </div>
