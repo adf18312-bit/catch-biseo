@@ -1,18 +1,23 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { BranchTabs } from "@/components/branch-tabs";
 import { MonthCalendar } from "@/components/month-calendar";
+import { localDateKey, startOfMonth } from "@/lib/calendar";
 import {
-  EMPLOYEE_BOOKING_FIRST_HOUR,
-  EMPLOYEE_BOOKING_LAST_START_HOUR,
-  localDateKey,
-  pad2,
-  slotMatchesLocalHour,
-  startOfMonth,
-} from "@/lib/calendar";
+  DEFAULT_BRANCH,
+  type BranchValue,
+  branchLabel,
+  isBranchValue,
+} from "@/lib/branch";
+import { formatSlotLabelKo, seoulDateKeyFromInstant } from "@/lib/seoul-time";
+
+const EMPLOYEE_BRANCH_STORAGE = "catch-bonbujang-employee-branch";
 
 type SlotRow = {
   id: string;
+  branch: string;
+  isVirtual?: boolean;
   startAt: string;
   endAt: string;
   capacity: number;
@@ -28,38 +33,19 @@ type BookingForm = {
 
 type ReservationRow = {
   id: string;
+  branch: string;
   department: string;
   attendeeCount: number;
   purpose: string;
   createdAt: string;
-  slot: { id: string; startAt: string; endAt: string };
+  queuePosition: number;
+  slotBookedCount: number;
+  slot: { id: string; branch: string; startAt: string; endAt: string; capacity: number };
 };
 
 function emptyBookingForm(): BookingForm {
   return { department: "", attendeeCount: "", purpose: "" };
 }
-
-function formatRange(startIso: string, endIso: string) {
-  const s = new Date(startIso);
-  const e = new Date(endIso);
-  const opt: Intl.DateTimeFormatOptions = {
-    month: "short",
-    day: "numeric",
-    weekday: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  };
-  return `${s.toLocaleString("ko-KR", opt)} — ${e.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })}`;
-}
-
-function hourRangeLabel(startHour: number) {
-  return `${pad2(startHour)}:00 – ${pad2(startHour + 1)}:00`;
-}
-
-const BOOKING_HOURS = Array.from(
-  { length: EMPLOYEE_BOOKING_LAST_START_HOUR - EMPLOYEE_BOOKING_FIRST_HOUR + 1 },
-  (_, i) => EMPLOYEE_BOOKING_FIRST_HOUR + i,
-);
 
 /** 누락·오류 항목 라벨만 순서대로 모은다. */
 function missingBookingLabels(f: BookingForm): string[] {
@@ -80,22 +66,19 @@ function bookingValidationHint(f: BookingForm): string | null {
 function BookingFields({
   value,
   onChange,
-  compact,
   hint,
 }: {
   value: BookingForm;
   onChange: (next: BookingForm) => void;
-  compact?: boolean;
   hint?: string | null;
 }) {
-  const baseInput = compact
-    ? "mt-0.5 w-full rounded border border-slate-200 px-2 py-1 text-xs text-slate-900"
-    : "mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-sm text-slate-900";
+  const baseInput =
+    "mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-sm text-slate-900";
   const labelCls = "block text-xs font-medium text-slate-600";
 
   return (
-    <div className={compact ? "mt-2" : "mt-3"}>
-      <div className={compact ? "grid gap-2" : "grid gap-2 sm:grid-cols-3"}>
+    <div className="mt-3">
+      <div className="grid gap-2 sm:grid-cols-3">
         <label className={labelCls}>
           부서
           <input
@@ -144,12 +127,20 @@ export default function EmployeeHomePage() {
   const [reservations, setReservations] = useState<ReservationRow[]>([]);
   const [formBySlot, setFormBySlot] = useState<Record<string, BookingForm>>({});
   const [bookingFieldHintBySlot, setBookingFieldHintBySlot] = useState<Record<string, string>>({});
-  const [loading, setLoading] = useState(true);
+  const [selectedBranch, setSelectedBranch] = useState<BranchValue>(DEFAULT_BRANCH);
+  const [branchReady, setBranchReady] = useState(false);
+  const [fetching, setFetching] = useState(false);
+  const loading = !branchReady || fetching;
   const [error, setError] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [bookingId, setBookingId] = useState<string | null>(null);
 
+  const [openBooking, setOpenBooking] = useState<BookingForm>(() => emptyBookingForm());
+  const [openBookingHint, setOpenBookingHint] = useState<string | null>(null);
+  const [openBookingLoading, setOpenBookingLoading] = useState(false);
+
   const [cursorMonth, setCursorMonth] = useState(() => startOfMonth(new Date()));
-  const [selectedDate, setSelectedDate] = useState<Date | null>(() => {
+  const [selectedDate, setSelectedDate] = useState<Date>(() => {
     const n = new Date();
     return new Date(n.getFullYear(), n.getMonth(), n.getDate());
   });
@@ -157,42 +148,49 @@ export default function EmployeeHomePage() {
   const slotsByDay = useMemo(() => {
     const map = new Map<string, number>();
     for (const s of slots) {
-      const key = localDateKey(new Date(s.startAt));
+      const key = seoulDateKeyFromInstant(s.startAt);
       map.set(key, (map.get(key) ?? 0) + 1);
     }
     return map;
   }, [slots]);
 
   const visibleSlots = useMemo(() => {
-    if (!selectedDate) {
-      return [...slots].sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime());
-    }
     const key = localDateKey(selectedDate);
     return slots
-      .filter((s) => localDateKey(new Date(s.startAt)) === key)
+      .filter((s) => seoulDateKeyFromInstant(s.startAt) === key)
       .sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime());
   }, [slots, selectedDate]);
 
-  const { hourCells, otherDaySlots } = useMemo(() => {
-    if (!selectedDate) {
-      return { hourCells: [] as { hour: number; slot: SlotRow | null }[], otherDaySlots: [] as SlotRow[] };
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(EMPLOYEE_BRANCH_STORAGE);
+      if (raw && isBranchValue(raw)) {
+        setSelectedBranch(raw);
+      }
+    } catch {
+      /* ignore */
     }
-    const day = selectedDate;
-    const hourCellsInner = BOOKING_HOURS.map((hour) => {
-      const slot = visibleSlots.find((s) => slotMatchesLocalHour(s, day, hour)) ?? null;
-      return { hour, slot };
-    });
-    const matched = new Set(
-      hourCellsInner.map((c) => c.slot?.id).filter((id): id is string => Boolean(id)),
-    );
-    const other = visibleSlots.filter((s) => !matched.has(s.id));
-    return { hourCells: hourCellsInner, otherDaySlots: other };
-  }, [selectedDate, visibleSlots]);
+    setBranchReady(true);
+  }, []);
+
+  useEffect(() => {
+    if (!branchReady) return;
+    try {
+      sessionStorage.setItem(EMPLOYEE_BRANCH_STORAGE, selectedBranch);
+    } catch {
+      /* ignore */
+    }
+  }, [branchReady, selectedBranch]);
 
   const load = useCallback(async () => {
+    if (!branchReady) return;
+    setFetching(true);
     setError(null);
     try {
-      const [sRes, rRes] = await Promise.all([fetch("/api/slots"), fetch("/api/reservations")]);
+      const [sRes, rRes] = await Promise.all([
+        fetch(`/api/slots?branch=${encodeURIComponent(selectedBranch)}`),
+        fetch("/api/reservations"),
+      ]);
       if (!sRes.ok || !rRes.ok) {
         setError("목록을 불러오지 못했습니다.");
         return;
@@ -204,15 +202,20 @@ export default function EmployeeHomePage() {
     } catch {
       setError("네트워크 오류가 발생했습니다.");
     } finally {
-      setLoading(false);
+      setFetching(false);
     }
-  }, []);
+  }, [branchReady, selectedBranch]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const mySlotIds = new Set(reservations.map((r) => r.slot.id));
+  const branchReservations = useMemo(
+    () => reservations.filter((r) => r.branch === selectedBranch),
+    [reservations, selectedBranch],
+  );
+
+  const mySlotIds = new Set(branchReservations.map((r) => r.slot.id));
 
   function getForm(slotId: string): BookingForm {
     return formBySlot[slotId] ?? emptyBookingForm();
@@ -222,8 +225,9 @@ export default function EmployeeHomePage() {
     setFormBySlot((prev) => ({ ...prev, [slotId]: next }));
     setBookingFieldHintBySlot((prev) => {
       if (!(slotId in prev)) return prev;
-      const { [slotId]: _removed, ...rest } = prev;
-      return rest;
+      const next = { ...prev };
+      delete next[slotId];
+      return next;
     });
   }
 
@@ -251,6 +255,64 @@ export default function EmployeeHomePage() {
     selectDay(n);
   }
 
+  async function bookOpenSlot() {
+    const hint = bookingValidationHint(openBooking);
+    if (hint) {
+      setOpenBookingHint(hint);
+      return;
+    }
+    setOpenBookingLoading(true);
+    setOpenBookingHint(null);
+    setError(null);
+    setSuccessMessage(null);
+    const attendeeCount = parseInt(openBooking.attendeeCount, 10);
+    try {
+      const res = await fetch("/api/reservations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          branch: selectedBranch,
+          date: localDateKey(selectedDate),
+          department: openBooking.department.trim(),
+          attendeeCount,
+          purpose: openBooking.purpose.trim(),
+        }),
+      });
+      let data: {
+        error?: string;
+        reservation?: {
+          queuePosition: number;
+          slotBookedCount: number;
+          slot: { capacity: number; branch?: string };
+        };
+      };
+      try {
+        data = (await res.json()) as typeof data;
+      } catch {
+        setError("서버 응답을 처리하지 못했습니다.");
+        return;
+      }
+      if (!res.ok) {
+        setError(data.error || "예약에 실패했습니다.");
+        return;
+      }
+      const q = data.reservation;
+      if (q) {
+        setSuccessMessage(
+          `예약이 완료되었습니다. 내 순번은 ${q.queuePosition}번째입니다. (같은 일정 ${q.slotBookedCount}명 · 정원 ${q.slot.capacity}명)`,
+        );
+      } else {
+        setSuccessMessage("예약이 완료되었습니다.");
+      }
+      setOpenBooking(emptyBookingForm());
+      await load();
+    } catch {
+      setError("네트워크 오류가 발생했습니다.");
+    } finally {
+      setOpenBookingLoading(false);
+    }
+  }
+
   async function book(slotId: string) {
     const f = getForm(slotId);
     const hint = bookingValidationHint(f);
@@ -261,10 +323,12 @@ export default function EmployeeHomePage() {
 
     setBookingId(slotId);
     setError(null);
+    setSuccessMessage(null);
     setBookingFieldHintBySlot((prev) => {
       if (!(slotId in prev)) return prev;
-      const { [slotId]: _removed, ...rest } = prev;
-      return rest;
+      const next = { ...prev };
+      delete next[slotId];
+      return next;
     });
     const attendeeCount = parseInt(f.attendeeCount, 10);
     try {
@@ -272,15 +336,23 @@ export default function EmployeeHomePage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          branch: selectedBranch,
           slotId,
           department: f.department.trim(),
           attendeeCount,
           purpose: f.purpose.trim(),
         }),
       });
-      let data: { error?: string };
+      let data: {
+        error?: string;
+        reservation?: {
+          queuePosition: number;
+          slotBookedCount: number;
+          slot: { capacity: number; branch?: string };
+        };
+      };
       try {
-        data = (await res.json()) as { error?: string };
+        data = (await res.json()) as typeof data;
       } catch {
         setError("서버 응답을 처리하지 못했습니다.");
         return;
@@ -288,6 +360,14 @@ export default function EmployeeHomePage() {
       if (!res.ok) {
         setError(data.error || "예약에 실패했습니다.");
         return;
+      }
+      const q = data.reservation;
+      if (q) {
+        setSuccessMessage(
+          `예약이 완료되었습니다. 내 순번은 ${q.queuePosition}번째입니다. (같은 일정 ${q.slotBookedCount}명 · 정원 ${q.slot.capacity}명)`,
+        );
+      } else {
+        setSuccessMessage("예약이 완료되었습니다.");
       }
       setForm(slotId, emptyBookingForm());
       await load();
@@ -301,6 +381,7 @@ export default function EmployeeHomePage() {
   async function cancelReservation(id: string) {
     if (!confirm("예약을 취소할까요?")) return;
     setError(null);
+    setSuccessMessage(null);
     try {
       const res = await fetch(`/api/reservations/${id}`, { method: "DELETE" });
       if (!res.ok) {
@@ -314,6 +395,21 @@ export default function EmployeeHomePage() {
   }
 
   function renderSlotRow(slot: SlotRow) {
+    if (slot.isVirtual) {
+      return (
+        <li
+          key={slot.id}
+          className="rounded-xl border border-dashed border-emerald-200 bg-emerald-50/50 p-4 shadow-sm"
+        >
+          <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">자동 열림</p>
+          <p className="mt-1 font-medium text-slate-900">{formatSlotLabelKo(slot.startAt, slot.endAt)}</p>
+          <p className="mt-2 text-xs leading-relaxed text-emerald-900/90">
+            비서 일정 없이도 예약 가능한 날입니다. 위 「이 날짜로 예약」에 부서·인원·목적을 입력해 신청하면 됩니다.
+          </p>
+        </li>
+      );
+    }
+
     const mine = mySlotIds.has(slot.id);
     const full = slot.remaining <= 0;
     return (
@@ -323,7 +419,7 @@ export default function EmployeeHomePage() {
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="font-medium text-slate-900">{formatRange(slot.startAt, slot.endAt)}</p>
+            <p className="font-medium text-slate-900">{formatSlotLabelKo(slot.startAt, slot.endAt)}</p>
             <p className="mt-1 text-xs text-slate-500">
               남은 인원 {slot.remaining} / 정원 {slot.capacity}
             </p>
@@ -360,6 +456,21 @@ export default function EmployeeHomePage() {
 
   return (
     <div className="flex flex-col gap-10">
+      <div>
+        <h2 className="text-sm font-semibold text-slate-800">본부 선택</h2>
+        <p className="mt-1 text-xs text-slate-500">
+          탭을 바꾸면 해당 본부 일정만 예약·조회합니다. 선택은 이 브라우저에 저장됩니다.
+        </p>
+        <BranchTabs
+          className="mt-3"
+          value={selectedBranch}
+          onChange={(b) => {
+            setSuccessMessage(null);
+            setSelectedBranch(b);
+          }}
+        />
+      </div>
+
       <div className="flex flex-col gap-8 lg:flex-row lg:items-start">
         <MonthCalendar
           cursorMonth={cursorMonth}
@@ -368,162 +479,89 @@ export default function EmployeeHomePage() {
           onToday={goThisMonth}
           selectedDate={selectedDate}
           onSelectDate={selectDay}
-          getDayBadgeCount={(key) => slotsByDay.get(key) ?? 0}
+          getDayBadgeCount={(key) => {
+            // API에 합쳐진 실제·자동 열림 슬롯 수(같은 날짜 기준). 평일은 보통 1 → 달력에는 점(·)만 표시
+            return slotsByDay.get(key) ?? 0;
+          }}
           loading={loading}
         />
 
         <section className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-lg font-semibold text-slate-900">예약 가능 일정</h2>
-              <p className="mt-1 text-sm text-slate-600">
-                예약 시 <span className="font-medium">부서·인원·목적</span>을 입력한 뒤 예약하기를 누르세요.{" "}
-                <span className="font-medium">9시~18시</span> 1시간 단위로 열린 시간만 표시됩니다.
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setSelectedDate(null)}
-                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-sm hover:bg-slate-50"
-              >
-                전체 일정
-              </button>
-            </div>
-          </div>
+          <h2 className="text-lg font-semibold text-slate-900">예약</h2>
 
-          {selectedDate ? (
-            <p className="mt-2 text-sm font-medium text-slate-800">
-              {selectedDate.toLocaleDateString("ko-KR", {
-                year: "numeric",
-                month: "long",
-                day: "numeric",
-                weekday: "long",
-              })}
-            </p>
-          ) : (
-            <p className="mt-2 text-sm font-medium text-slate-800">전체 날짜 (목록)</p>
-          )}
+          <p className="mt-2 text-sm font-medium text-slate-800">
+            {selectedDate.toLocaleDateString("ko-KR", {
+              year: "numeric",
+              month: "long",
+              day: "numeric",
+              weekday: "long",
+            })}
+          </p>
 
           {loading ? (
             <p className="mt-4 text-sm text-slate-500">불러오는 중…</p>
-          ) : error ? (
-            <p className="mt-4 text-sm text-red-600">{error}</p>
-          ) : !selectedDate ? (
-            visibleSlots.length === 0 ? (
-              <p className="mt-4 rounded-xl border border-dashed border-slate-200 bg-white p-6 text-center text-sm text-slate-500">
-                열린 일정이 없습니다. 비서님께 문의해 주세요.
-              </p>
-            ) : (
-              <ul className="mt-4 flex flex-col gap-3">{visibleSlots.map((slot) => renderSlotRow(slot))}</ul>
-            )
           ) : (
-            <div className="mt-4 space-y-6">
-              {visibleSlots.length === 0 ? (
-                <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-                  이 날은 아직 열린 일정이 없습니다. 아래는 9시~18시(1시간 단위) 칸이며, 비서님이 일정을 열면 예약할 수
-                  있습니다.
+            <>
+              {error ? <p className="mt-4 text-sm text-red-600">{error}</p> : null}
+              {successMessage ? (
+                <p className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
+                  {successMessage}
                 </p>
               ) : null}
 
-              <div>
-                <h3 className="text-sm font-semibold text-slate-800">
-                  시간 선택 (9:00 – 18:00, 1시간 단위)
-                </h3>
-                <p className="mt-1 text-xs text-slate-500">
-                  날짜를 바꾸려면 왼쪽 달력에서 다른 날을 누르세요.
-                </p>
-                <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-                  {hourCells.map(({ hour, slot }) => {
-                    const label = hourRangeLabel(hour);
-                    if (!slot) {
-                      return (
-                        <div
-                          key={hour}
-                          className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-3 py-3 text-sm text-slate-500"
-                        >
-                          <p className="font-medium tabular-nums text-slate-600">{label}</p>
-                          <p className="mt-1 text-xs">열리지 않음</p>
-                        </div>
-                      );
-                    }
-                    const mine = mySlotIds.has(slot.id);
-                    const full = slot.remaining <= 0;
-                    return (
-                      <div
-                        key={hour}
-                        className={[
-                          "rounded-lg border px-3 py-3 text-sm",
-                          mine
-                            ? "border-emerald-200 bg-emerald-50"
-                            : full
-                              ? "border-slate-200 bg-slate-100"
-                              : "border-blue-200 bg-white shadow-sm",
-                        ].join(" ")}
-                      >
-                        <p className="font-medium tabular-nums text-slate-900">{label}</p>
-                        <p className="mt-0.5 text-xs text-slate-500">
-                          정원 {slot.capacity} · 남음 {slot.remaining}
-                        </p>
-                        <div className="mt-2">
-                          {mine ? (
-                            <span className="text-xs font-medium text-emerald-800">내 예약</span>
-                          ) : full ? (
-                            <span className="text-xs font-medium text-slate-600">마감</span>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={bookingId === slot.id}
-                              onClick={() => void book(slot.id)}
-                              className="rounded-md bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-                            >
-                              {bookingId === slot.id ? "예약 중…" : "예약하기"}
-                            </button>
-                          )}
-                        </div>
-                        {!mine && !full ? (
-                          <BookingFields
-                            value={getForm(slot.id)}
-                            onChange={(next) => setForm(slot.id, next)}
-                            compact
-                            hint={bookingFieldHintBySlot[slot.id] ?? null}
-                          />
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
+              <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50/60 p-4 shadow-sm">
+                <h3 className="text-sm font-semibold text-slate-900">이 날짜로 예약</h3>
+                <BookingFields
+                  value={openBooking}
+                  onChange={setOpenBooking}
+                  hint={openBookingHint}
+                />
+                <button
+                  type="button"
+                  disabled={openBookingLoading}
+                  onClick={() => void bookOpenSlot()}
+                  className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                >
+                  {openBookingLoading ? "예약 중…" : "예약하기"}
+                </button>
               </div>
 
-              {otherDaySlots.length > 0 ? (
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-800">기타 일정 (1시간 단위 아님)</h3>
-                  <p className="mt-1 text-xs text-slate-500">
-                    여러 시간이 묶인 일정은 아래에서 예약할 수 있습니다.
-                  </p>
+              {visibleSlots.length > 0 ? (
+                <>
+                  <h3 className="mt-8 text-sm font-semibold text-slate-800">이 날짜의 일정</h3>
                   <ul className="mt-3 flex flex-col gap-3">
-                    {otherDaySlots.map((slot) => renderSlotRow(slot))}
+                    {visibleSlots.map((slot) => renderSlotRow(slot))}
                   </ul>
-                </div>
+                </>
               ) : null}
-            </div>
+            </>
           )}
         </section>
       </div>
 
       <section>
         <h2 className="text-lg font-semibold text-slate-900">내 예약</h2>
-        {reservations.length === 0 ? (
-          <p className="mt-3 text-sm text-slate-500">아직 예약이 없습니다.</p>
+        <p className="mt-1 text-xs text-slate-500">
+          현재 탭({branchLabel(selectedBranch)})에 해당하는 예약만 표시합니다. 다른 본부 예약은 해당 본부 탭에서 확인하세요.
+        </p>
+        {branchReservations.length === 0 ? (
+          <p className="mt-3 text-sm text-slate-500">이 본부에 아직 예약이 없습니다.</p>
         ) : (
           <ul className="mt-3 flex flex-col gap-2">
-            {reservations.map((r) => (
+            {branchReservations.map((r) => (
               <li
                 key={r.id}
                 className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm shadow-sm"
               >
                 <div>
-                  <p className="font-medium text-slate-800">{formatRange(r.slot.startAt, r.slot.endAt)}</p>
+                  <p className="font-medium text-slate-800">{formatSlotLabelKo(r.slot.startAt, r.slot.endAt)}</p>
+                  <p className="mt-1 text-xs font-medium text-blue-800">
+                    내 순번 {r.queuePosition}번째
+                    <span className="font-normal text-slate-600">
+                      {" "}
+                      (같은 일정 {r.slotBookedCount}명 예약 · 정원 {r.slot.capacity}명)
+                    </span>
+                  </p>
                   <p className="mt-1 text-xs text-slate-600">
                     부서 {r.department} · 인원 {r.attendeeCount}명 · 목적 {r.purpose}
                   </p>

@@ -16,7 +16,7 @@ export default async function HomePage() {
       <div>
         <h1 className="text-3xl font-bold tracking-tight text-slate-900">캐치본부장</h1>
         <p className="mt-2 text-slate-600">
-          본부장님과의 미팅은 사전 예약 후 확정됩니다. 직원은 가입 후 예약하고, 일정은 비서님이 관리합니다.
+          본부장님과의 미팅은 사전 예약 후 확정됩니다. 직원은 가입 후 본부별로 예약하고, 비서는 예약 현황을 확인합니다.
         </p>
       </div>
       <div className="flex flex-col gap-3">

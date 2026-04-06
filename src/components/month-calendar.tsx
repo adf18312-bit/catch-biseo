@@ -99,11 +99,23 @@ export function MonthCalendar({
                 {inMonth && count > 0 ? (
                   <span
                     className={[
-                      "mt-0.5 rounded-full px-1.5 py-0 text-[10px] font-semibold leading-none",
+                      "mt-0.5 inline-flex min-h-[14px] min-w-[14px] items-center justify-center rounded-full text-[10px] font-semibold leading-none",
                       isSelected ? "bg-white/25 text-white" : "bg-blue-100 text-blue-800",
+                      count > 1 ? "px-1.5 py-0" : "p-0",
                     ].join(" ")}
+                    title={count > 1 ? `일정 ${count}건` : "예약 가능한 날"}
                   >
-                    {count}
+                    {count > 1 ? (
+                      count
+                    ) : (
+                      <span
+                        className={[
+                          "block h-1.5 w-1.5 shrink-0 rounded-full",
+                          isSelected ? "bg-white" : "bg-blue-600",
+                        ].join(" ")}
+                        aria-hidden
+                      />
+                    )}
                   </span>
                 ) : null}
               </button>

@@ -12,6 +12,16 @@ enum Role {
   SECRETARY
 }
 
+enum Branch {
+  GANGWON
+  SEOUL
+  GYEONGBUK
+  GYEONGNAM
+  JEONNAM
+  JEONBUK
+  HQ
+}
+
 model User {
   id           String   @id @default(cuid())
   email        String   @unique
@@ -25,12 +35,16 @@ model User {
 
 model Slot {
   id        String   @id @default(cuid())
+  branch    Branch
   startAt   DateTime
   endAt     DateTime
   capacity  Int      @default(1)
   createdAt DateTime @default(now())
 
   reservations Reservation[]
+
+  @@unique([startAt, endAt, branch])
+  @@index([branch])
 }
 
 model Reservation {

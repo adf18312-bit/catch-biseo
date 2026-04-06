@@ -6,17 +6,10 @@ export default function SecretaryDashboardPage() {
       <div>
         <h1 className="text-xl font-bold text-slate-900">비서 관리 화면</h1>
         <p className="mt-1 text-sm text-slate-600">
-          미팅 일정을 열고, 예약 현황을 확인하고, 추가 비서 계정을 만듭니다.
+          예약 현황을 확인하고, 추가 비서 계정을 만듭니다.
         </p>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Link
-          href="/secretary/slots"
-          className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-200 hover:bg-blue-50/40"
-        >
-          <h2 className="font-semibold text-slate-900">일정 관리</h2>
-          <p className="mt-1 text-sm text-slate-600">본부장님 미팅 가능 시간대 추가·삭제</p>
-        </Link>
         <Link
           href="/secretary/reservations"
           className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-200 hover:bg-blue-50/40"

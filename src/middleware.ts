@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { jwtVerify } from "jose";
-import type { Role } from "@prisma/client";
 import { COOKIE_NAME } from "@/lib/jwt";
+
+type AppRole = "EMPLOYEE" | "SECRETARY";
 
 function secret() {
   const s = process.env.JWT_SECRET;
@@ -17,13 +18,13 @@ export async function middleware(request: NextRequest) {
   }
 
   const token = request.cookies.get(COOKIE_NAME)?.value;
-  let session: { userId: string; role: Role } | null = null;
+  let session: { userId: string; role: AppRole } | null = null;
 
   if (token && enc) {
     try {
       const { payload } = await jwtVerify(token, enc);
       const userId = payload.sub;
-      const role = payload.role as Role | undefined;
+      const role = payload.role as AppRole | undefined;
       if (typeof userId === "string" && (role === "EMPLOYEE" || role === "SECRETARY")) {
         session = { userId, role };
       }

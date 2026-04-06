@@ -33,7 +33,15 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "이메일 또는 비밀번호가 올바르지 않습니다." }, { status: 401 });
   }
 
-  const token = await signToken(user.id, user.role);
+  let token: string;
+  try {
+    token = await signToken(user.id, user.role);
+  } catch {
+    return NextResponse.json(
+      { error: "서버 설정(JWT_SECRET)을 확인해 주세요." },
+      { status: 500 },
+    );
+  }
   const res = NextResponse.json({ ok: true, role: user.role });
   res.cookies.set(COOKIE_NAME, token, {
     httpOnly: true,

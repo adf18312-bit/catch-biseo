@@ -14,9 +14,6 @@ export default function SecretaryLayout({ children }: { children: React.ReactNod
               <Link href="/secretary" className="hover:text-slate-900">
                 대시보드
               </Link>
-              <Link href="/secretary/slots" className="hover:text-slate-900">
-                일정 관리
-              </Link>
               <Link href="/secretary/reservations" className="hover:text-slate-900">
                 예약 현황
               </Link>
